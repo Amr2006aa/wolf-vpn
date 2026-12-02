@@ -23,6 +23,8 @@ class WolfCanvasView(context: Context) : View(context) {
     var isConnected: Boolean = false
     var serverLabel: String = "NONE"
     var sessionText: String = "00:00:00"
+    var dlSpeedText: String = "↓ 0.0 KB/s"
+    var ulSpeedText: String = "↑ 0.0 KB/s"
 
     private val bgTop = Color.argb(255, 11, 12, 16)
     private val bgBottom = Color.argb(255, 19, 13, 17)
@@ -30,6 +32,7 @@ class WolfCanvasView(context: Context) : View(context) {
     private val bloodBright = Color.argb(255, 235, 38, 54)
     private val greenBright = Color.argb(255, 16, 205, 140)
     private val yellowBright = Color.argb(255, 245, 170, 20)
+    private val cyanBright = Color.argb(255, 0, 229, 255)
     private val textSilver = Color.argb(255, 238, 241, 248)
     private val textMuted = Color.argb(255, 138, 147, 166)
 
@@ -76,6 +79,11 @@ class WolfCanvasView(context: Context) : View(context) {
     }
     private val timerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 42f
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    }
+    private val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = cyanBright
+        textSize = 25f
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
 
@@ -253,7 +261,7 @@ class WolfCanvasView(context: Context) : View(context) {
 
         val hx = 48f
         val hw = w - 96f
-        val hh = 210f
+        val hh = 220f
         val hy = h - hh - 64f
         val hudRect = RectF(hx, hy, hx + hw, hy + hh)
         canvas.drawRoundRect(hudRect, 24f, 24f, hudFillPaint)
@@ -277,13 +285,14 @@ class WolfCanvasView(context: Context) : View(context) {
 
         canvas.drawText("ACTIVE SERVER", hx + 32f, hy + 142f, tinyLabelPaint)
         valTextPaint.color = textSilver
-        canvas.drawText(serverLabel, hx + 32f, hy + 182f, valTextPaint)
+        canvas.drawText(serverLabel, hx + 32f, hy + 184f, valTextPaint)
 
-        val rightX = hx + hw * 0.62f
+        val rightX = hx + hw * 0.58f
         canvas.drawText("SESSION TIME", rightX, hy + 46f, tinyLabelPaint)
         timerPaint.color = if (isConnected) greenBright else textSilver
         canvas.drawText(sessionText, rightX, hy + 94f, timerPaint)
 
-        canvas.drawText("CORE : V2RAY", rightX, hy + 142f, tinyLabelPaint)
+        canvas.drawText("LIVE TRAFFIC", rightX, hy + 142f, tinyLabelPaint)
+        canvas.drawText("$dlSpeedText | $ulSpeedText", rightX, hy + 184f, speedPaint)
     }
 }
