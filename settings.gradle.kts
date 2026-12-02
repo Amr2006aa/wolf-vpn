@@ -10,11 +10,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        flatDir {
-            dirs("app/libs")
-        }
+        maven { url = uri("https://jitpack.io") }
     }
 }
-
 rootProject.name = "THE WOLF"
 include(":app")
