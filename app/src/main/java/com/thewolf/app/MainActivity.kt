@@ -1,258 +1,260 @@
 package com.thewolf.app
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.content.ClipboardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.util.Base64
-import android.view.MotionEvent
+import android.view.Gravity
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
-import org.json.JSONObject
-import java.io.File
-import java.net.URLDecoder
-import kotlin.math.hypot
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import java.util.Locale
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
 
-    private lateinit var canvasView: WolfCanvasView
-    private lateinit var linkFile: File
-    private val handler = Handler(Looper.getMainLooper())
-    private var lastTickMs = 0L
-    private var connectedSinceMs = 0L
-    private var isConnecting = false
+    private lateinit var wolfCanvas: WolfCanvasView
+    private lateinit var statusText: TextView
+    private lateinit var speedText: TextView
+    private lateinit var serverText: TextView
+    private var isConnected = false
 
-    companion object {
-        private const val REQUEST_VPN = 1001
+    private val statsReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != WolfVpnService.ACTION_STATS) return
+            val statusErr = intent.getStringExtra(WolfVpnService.EXTRA_STATUS)
+            if (!statusErr.isNullOrBlank()) {
+                statusText.text = statusErr
+                statusText.setTextColor(Color.parseColor("#FF1744"))
+                return
+            }
+            val dl = intent.getLongExtra(WolfVpnService.EXTRA_DL_SPEED, 0L)
+            val ul = intent.getLongExtra(WolfVpnService.EXTRA_UL_SPEED, 0L)
+            if (isConnected) {
+                speedText.text = "↓ ${formatSpeed(dl)}   |   ↑ ${formatSpeed(ul)}"
+            }
+        }
     }
 
-    private val frameRunnable = object : Runnable {
-        override fun run() {
-            val now = System.currentTimeMillis()
-            val dt = if (lastTickMs == 0L) 0.016f else ((now - lastTickMs).coerceAtMost(100L) / 1000f)
-            lastTickMs = now
-
-            if (canvasView.isConnected && connectedSinceMs > 0L) {
-                val sec = ((now - connectedSinceMs) / 1000L).coerceAtLeast(0L)
-                val h = sec / 3600L
-                val m = (sec % 3600L) / 60L
-                val s = sec % 60L
-                canvasView.sessionText = String.format("%02d:%02d:%02d", h, m, s)
-            }
-
-            canvasView.stepAnimation(dt)
-            handler.postDelayed(this, 16L)
+    private val vpnPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            activateVpn()
+        } else {
+            Toast.makeText(this, "VPN permission denied", Toast.LENGTH_SHORT).show()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        linkFile = File(filesDir, "saved_link.txt")
-        canvasView = WolfCanvasView(this)
-        refreshServerLabel()
 
-        canvasView.setOnTouchListener { _, event ->
-            if (event.action == MotionEvent.ACTION_DOWN) {
-                handleTouch(event.x, event.y)
-                true
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#07080D"))
+        }
+
+        wolfCanvas = WolfCanvasView(this)
+        root.addView(
+            wolfCanvas,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(48, 84, 48, 24)
+        }
+
+        val gearBtn = TextView(this).apply {
+            text = "⚙"
+            textSize = 26f
+            setTextColor(Color.parseColor("#FF2A4B"))
+            setPadding(16, 8, 24, 8)
+            setOnClickListener { showConfigDialog() }
+        }
+
+        val titleText = TextView(this).apply {
+            text = "THE WOLF"
+            textSize = 22f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.25f
+            setTextColor(Color.WHITE)
+        }
+
+        topBar.addView(gearBtn)
+        topBar.addView(titleText)
+        root.addView(
+            topBar,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        )
+
+        val bottomPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(48, 24, 48, 96)
+        }
+
+        statusText = TextView(this).apply {
+            text = "DISCONNECTED"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.2f
+            setTextColor(Color.parseColor("#FF2A4B"))
+            gravity = Gravity.CENTER
+        }
+
+        speedText = TextView(this).apply {
+            text = "↓ 0.0 KB/s   |   ↑ 0.0 KB/s"
+            textSize = 14f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#00E5FF"))
+            gravity = Gravity.CENTER
+            setPadding(0, 14, 0, 10)
+        }
+
+        serverText = TextView(this).apply {
+            text = "ACTIVE SERVER: ${getSavedServerName()}"
+            textSize = 12f
+            setTextColor(Color.parseColor("#8A93A6"))
+            gravity = Gravity.CENTER
+        }
+
+        bottomPanel.addView(statusText)
+        bottomPanel.addView(speedText)
+        bottomPanel.addView(serverText)
+
+        root.addView(
+            bottomPanel,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        )
+
+        wolfCanvas.setOnClickListener {
+            if (isConnected) {
+                disconnectVpn()
             } else {
-                false
-            }
-        }
-
-        setContentView(canvasView)
-        lastTickMs = System.currentTimeMillis()
-        handler.post(frameRunnable)
-    }
-
-    private fun handleTouch(x: Float, y: Float) {
-        if (canvasView.gearRect.contains(x, y)) {
-            showConfigDialog()
-            return
-        }
-
-        val distToOrb = hypot((x - canvasView.orbCx).toDouble(), (y - canvasView.orbCy).toDouble())
-        if (distToOrb <= canvasView.orbRadius * 1.15) {
-            toggleConnection()
-        }
-    }
-
-    private fun toggleConnection() {
-        if (isConnecting) {
-            stopVpn()
-            return
-        }
-        if (canvasView.isConnected) {
-            stopVpn()
-            return
-        }
-
-        val link = getSavedLink()
-        if (link.isBlank()) {
-            canvasView.statusMode = "WARN"
-            Toast.makeText(this, "No server link saved. Tap top-left gear.", Toast.LENGTH_SHORT).show()
-            handler.postDelayed({
-                if (!canvasView.isConnected && !isConnecting) {
-                    canvasView.statusMode = "OFF"
-                }
-            }, 1200L)
-            return
-        }
-
-        val prepareIntent = VpnService.prepare(this)
-        if (prepareIntent != null) {
-            startActivityForResult(prepareIntent, REQUEST_VPN)
-        } else {
-            startVpnWithLink(link)
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_VPN) {
-            if (resultCode == RESULT_OK) {
                 val link = getSavedLink()
-                if (link.isNotBlank()) startVpnWithLink(link)
-            } else {
-                canvasView.statusMode = "WARN"
-                Toast.makeText(this, "VPN permission denied", Toast.LENGTH_SHORT).show()
+                if (link.isBlank()) {
+                    showConfigDialog()
+                } else {
+                    val prep = VpnService.prepare(this)
+                    if (prep != null) {
+                        vpnPermissionLauncher.launch(prep)
+                    } else {
+                        activateVpn()
+                    }
+                }
             }
+        }
+
+        setContentView(root)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(WolfVpnService.ACTION_STATS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(statsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(statsReceiver, filter)
         }
     }
 
-    private fun startVpnWithLink(link: String) {
-        isConnecting = true
-        canvasView.statusMode = "WAIT"
+    override fun onStop() {
+        try {
+            unregisterReceiver(statsReceiver)
+        } catch (_: Exception) {}
+        super.onStop()
+    }
 
+    private fun activateVpn() {
+        val link = getSavedLink()
         val intent = Intent(this, WolfVpnService::class.java).apply {
             action = WolfVpnService.ACTION_START
             putExtra(WolfVpnService.EXTRA_LINK, link)
         }
         startService(intent)
-
-        handler.postDelayed({
-            if (isConnecting) {
-                isConnecting = false
-                canvasView.isConnected = true
-                canvasView.statusMode = "ON"
-                connectedSinceMs = System.currentTimeMillis()
-                canvasView.sessionText = "00:00:00"
-            }
-        }, 1200L)
+        isConnected = true
+        wolfCanvas.setConnected(true)
+        statusText.text = "PROTECTED"
+        statusText.setTextColor(Color.parseColor("#00E676"))
     }
 
-    private fun stopVpn() {
-        isConnecting = false
-        canvasView.isConnected = false
-        canvasView.statusMode = "OFF"
-        canvasView.sessionText = "00:00:00"
-        connectedSinceMs = 0L
-
+    private fun disconnectVpn() {
         val intent = Intent(this, WolfVpnService::class.java).apply {
             action = WolfVpnService.ACTION_STOP
         }
         startService(intent)
+        isConnected = false
+        wolfCanvas.setConnected(false)
+        statusText.text = "DISCONNECTED"
+        statusText.setTextColor(Color.parseColor("#FF2A4B"))
+        speedText.text = "↓ 0.0 KB/s   |   ↑ 0.0 KB/s"
     }
 
     private fun showConfigDialog() {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 30, 40, 20)
-            setBackgroundColor(Color.rgb(18, 20, 27))
-        }
-
         val input = EditText(this).apply {
+            hint = "vless:// or vmess://"
             setText(getSavedLink())
-            hint = "Paste vless:// or vmess:// link"
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
-            setBackgroundColor(Color.rgb(24, 27, 36))
-            minLines = 3
+            setBackgroundColor(Color.parseColor("#141824"))
+            setPadding(32, 32, 32, 32)
         }
-        container.addView(input)
 
-        val dialog = AlertDialog.Builder(this)
+        AlertDialog.Builder(this)
             .setTitle("SERVER CONFIG")
-            .setView(container)
-            .setNeutralButton("PASTE") { _, _ ->
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
-                if (clip.isNotEmpty()) {
-                    input.setText(clip)
-                }
-            }
+            .setView(input)
             .setPositiveButton("SAVE") { _, _ ->
-                val valLink = input.text.toString().trim()
-                if (valLink.isEmpty()) {
-                    Toast.makeText(this, "Link cannot be empty", Toast.LENGTH_SHORT).show()
-                } else {
-                    saveLink(valLink)
-                    refreshServerLabel()
-                    if (canvasView.isConnected) {
-                        stopVpn()
-                        startVpnWithLink(valLink)
-                    }
-                }
+                val raw = input.text.toString().trim()
+                getSharedPreferences("wolf_prefs", MODE_PRIVATE)
+                    .edit()
+                    .putString("vpn_link", raw)
+                    .apply()
+                serverText.text = "ACTIVE SERVER: ${getSavedServerName()}"
             }
             .setNegativeButton("CANCEL", null)
-            .create()
-
-        dialog.show()
+            .show()
     }
 
     private fun getSavedLink(): String {
-        return if (linkFile.exists()) linkFile.readText(Charsets.UTF_8).trim() else ""
+        return getSharedPreferences("wolf_prefs", MODE_PRIVATE)
+            .getString("vpn_link", "")
+            .orEmpty()
     }
 
-    private fun saveLink(link: String) {
-        linkFile.writeText(link.trim(), Charsets.UTF_8)
-    }
-
-    private fun refreshServerLabel() {
+    private fun getSavedServerName(): String {
         val link = getSavedLink()
-        canvasView.serverLabel = extractServerLabel(link)
-    }
-
-    private fun extractServerLabel(link: String): String {
         if (link.isBlank()) return "NONE"
-        val hashIdx = link.indexOf('#')
-        if (hashIdx != -1 && hashIdx < link.length - 1) {
-            val raw = link.substring(hashIdx + 1)
-            val decoded = URLDecoder.decode(raw, "UTF-8").trim().uppercase()
-            if (decoded.isNotEmpty()) {
-                return if (decoded.length > 18) decoded.take(18) + "..." else decoded
-            }
-        }
-        if (link.startsWith("vmess://")) {
-            try {
-                var b64 = link.removePrefix("vmess://")
-                val mod = b64.length % 4
-                if (mod > 0) b64 += "=".repeat(4 - mod)
-                val jsonStr = String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8)
-                val ps = JSONObject(jsonStr).optString("ps", "").trim().uppercase()
-                if (ps.isNotEmpty()) {
-                    return if (ps.length > 18) ps.take(18) + "..." else ps
-                }
-            } catch (_: Exception) {}
-        }
-        val atIdx = link.indexOf('@')
-        if (atIdx != -1) {
-            val afterAt = link.substring(atIdx + 1)
-            val host = afterAt.substringBefore(':').substringBefore('/').substringBefore('?').uppercase()
-            if (host.isNotEmpty()) return if (host.length > 18) host.take(18) + "..." else host
-        }
-        return "VLESS NODE"
+        val hash = link.substringAfter("#", "")
+        return if (hash.isNotBlank()) hash.take(24) else link.take(22) + "..."
     }
 
-    override fun onDestroy() {
-        handler.removeCallbacks(frameRunnable)
-        super.onDestroy()
+    private fun formatSpeed(bytesPerSec: Long): String {
+        return when {
+            bytesPerSec >= 1024 * 1024 -> String.format(Locale.US, "%.2f MB/s", bytesPerSec / (1024.0 * 1024.0))
+            bytesPerSec >= 1024 -> String.format(Locale.US, "%.1f KB/s", bytesPerSec / 1024.0)
+            else -> "$bytesPerSec B/s"
+        }
     }
 }
