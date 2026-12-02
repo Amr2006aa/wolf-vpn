@@ -8,10 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Base64
-import go.Seq
-import libv2ray.CoreCallbackHandler
-import libv2ray.CoreController
-import libv2ray.Libv2ray
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,7 +16,7 @@ import java.net.URLDecoder
 class WolfVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
-    private var coreController: CoreController? = null
+    private var xrayProcess: Process? = null
     private var tunProcess: Process? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -58,12 +54,6 @@ class WolfVpnService : VpnService() {
         }
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        Seq.setContext(applicationContext)
-        Libv2ray.initCoreEnv(filesDir.absolutePath, "")
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
@@ -90,6 +80,9 @@ class WolfVpnService : VpnService() {
             return
         }
 
+        val configFile = File(filesDir, "config.json")
+        configFile.writeText(configJson, Charsets.UTF_8)
+
         val builder = Builder()
             .setSession("THE WOLF")
             .addAddress("10.66.0.2", 30)
@@ -104,17 +97,22 @@ class WolfVpnService : VpnService() {
 
         vpnInterface = builder.establish() ?: return
 
-        try {
-            coreController = Libv2ray.newCoreController(object : CoreCallbackHandler {
-                override fun onEmitStatus(p0: Long, p1: String?): Long = 0
-                override fun shutdown(): Long = 0
-                override fun startup(): Long = 0
-            })
-            coreController?.startLoop(configJson)
-        } catch (e: Exception) {
-            broadcastStatus("CORE ERROR: ${e.message}")
-            stopTunnel()
-            return
+        val nativeDir = File(applicationInfo.nativeLibraryDir)
+        val xrayBin = File(nativeDir, "libxray.so")
+        if (xrayBin.exists()) {
+            try {
+                xrayProcess = ProcessBuilder(
+                    xrayBin.absolutePath,
+                    "run",
+                    "-c",
+                    configFile.absolutePath
+                )
+                    .directory(filesDir)
+                    .redirectErrorStream(true)
+                    .start()
+            } catch (_: Exception) {
+                xrayProcess = null
+            }
         }
 
         val tunYaml = File(filesDir, "tun.yml")
@@ -133,7 +131,7 @@ class WolfVpnService : VpnService() {
             Charsets.UTF_8
         )
 
-        val tunBin = File(applicationInfo.nativeLibraryDir, "libtun2socks.so")
+        val tunBin = File(nativeDir, "libtun2socks.so")
         val fd = vpnInterface?.fd ?: -1
         if (tunBin.exists() && fd >= 0) {
             try {
@@ -145,7 +143,9 @@ class WolfVpnService : VpnService() {
                     directory(filesDir)
                     redirectErrorStream(true)
                 }.start()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                tunProcess = null
+            }
         }
 
         isRunning = true
@@ -164,11 +164,9 @@ class WolfVpnService : VpnService() {
         tunProcess = null
 
         try {
-            if (coreController?.isRunning == true) {
-                coreController?.stopLoop()
-            }
+            xrayProcess?.destroy()
         } catch (_: Exception) {}
-        coreController = null
+        xrayProcess = null
 
         try {
             vpnInterface?.close()
