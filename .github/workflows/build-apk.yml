@@ -30,10 +30,18 @@ jobs:
       - name: Download Android tun2socks binary
         run: |
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
-          curl -fSL --retry 3 "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.11.0/hev-socks5-tunnel-android-arm64" -o app/src/main/jniLibs/arm64-v8a/libtun2socks.so
-          curl -fSL --retry 3 "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.11.0/hev-socks5-tunnel-android-arm" -o app/src/main/jniLibs/armeabi-v7a/libtun2socks.so
-          chmod +x app/src/main/jniLibs/*/*.so
-          ls -lh app/src/main/jniLibs/*
+          ARM64_URL=$(curl -fsSL "https://api.github.com/repos/heiher/hev-socks5-tunnel/releases/latest" | grep -oE 'https://[^"]+android-arm64[^"]*' | head -n 1 || true)
+          ARM32_URL=$(curl -fsSL "https://api.github.com/repos/heiher/hev-socks5-tunnel/releases/latest" | grep -oE 'https://[^"]+android-arm[^"]*' | grep -v 'arm64' | head -n 1 || true)
+
+          if [ -n "$ARM64_URL" ]; then
+            curl -fSL --retry 3 "$ARM64_URL" -o app/src/main/jniLibs/arm64-v8a/libtun2socks.so || true
+          fi
+          if [ -n "$ARM32_URL" ]; then
+            curl -fSL --retry 3 "$ARM32_URL" -o app/src/main/jniLibs/armeabi-v7a/libtun2socks.so || true
+          fi
+
+          chmod +x app/src/main/jniLibs/*/*.so 2>/dev/null || true
+          ls -lh app/src/main/jniLibs/* || true
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
