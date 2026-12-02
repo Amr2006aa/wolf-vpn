@@ -5,16 +5,15 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Color
-import android.graphics.Typeface
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -24,24 +23,49 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private lateinit var wolfCanvas: WolfCanvasView
-    private lateinit var statusText: TextView
-    private lateinit var speedText: TextView
-    private lateinit var serverText: TextView
-    private var isConnected = false
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var lastFrameMs = 0L
+    private var elapsedSeconds = 0L
+
+    private val animRunnable = object : Runnable {
+        override fun run() {
+            val now = System.currentTimeMillis()
+            val dt = if (lastFrameMs > 0L) ((now - lastFrameMs) / 1000f).coerceIn(0.005f, 0.1f) else 0.016f
+            lastFrameMs = now
+            wolfCanvas.stepAnimation(dt)
+            uiHandler.postDelayed(this, 16L)
+        }
+    }
+
+    private val sessionRunnable = object : Runnable {
+        override fun run() {
+            if (wolfCanvas.isConnected) {
+                elapsedSeconds += 1L
+                val hrs = elapsedSeconds / 3600
+                val mins = (elapsedSeconds % 3600) / 60
+                val secs = elapsedSeconds % 60
+                wolfCanvas.sessionText = String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs)
+            }
+            uiHandler.postDelayed(this, 1000L)
+        }
+    }
 
     private val statsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != WolfVpnService.ACTION_STATS) return
             val statusErr = intent.getStringExtra(WolfVpnService.EXTRA_STATUS)
             if (!statusErr.isNullOrBlank()) {
-                statusText.text = statusErr
-                statusText.setTextColor(Color.parseColor("#FF1744"))
+                wolfCanvas.statusMode = "WARN"
+                wolfCanvas.isConnected = false
+                Toast.makeText(this@MainActivity, statusErr, Toast.LENGTH_LONG).show()
                 return
             }
             val dl = intent.getLongExtra(WolfVpnService.EXTRA_DL_SPEED, 0L)
             val ul = intent.getLongExtra(WolfVpnService.EXTRA_UL_SPEED, 0L)
-            if (isConnected) {
-                speedText.text = "↓ ${formatSpeed(dl)}   |   ↑ ${formatSpeed(ul)}"
+            if (wolfCanvas.isConnected) {
+                wolfCanvas.statusMode = "ON"
+                wolfCanvas.dlSpeedText = "↓ ${formatSpeed(dl)}"
+                wolfCanvas.ulSpeedText = "↑ ${formatSpeed(ul)}"
             }
         }
     }
@@ -59,112 +83,57 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#07080D"))
+        val root = FrameLayout(this)
+        wolfCanvas = WolfCanvasView(this).apply {
+            serverLabel = getSavedServerName()
+            statusMode = "OFF"
+            isConnected = false
         }
 
-        wolfCanvas = WolfCanvasView(this)
         root.addView(
             wolfCanvas,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
-
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(48, 84, 48, 24)
-        }
-
-        val gearBtn = TextView(this).apply {
-            text = "⚙"
-            textSize = 26f
-            setTextColor(Color.parseColor("#FF2A4B"))
-            setPadding(16, 8, 24, 8)
-            setOnClickListener { showConfigDialog() }
-        }
-
-        val titleText = TextView(this).apply {
-            text = "THE WOLF"
-            textSize = 22f
-            typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.25f
-            setTextColor(Color.WHITE)
-        }
-
-        topBar.addView(gearBtn)
-        topBar.addView(titleText)
-        root.addView(
-            topBar,
-            FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP
+                Gravity.CENTER
             )
         )
 
-        val bottomPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(48, 24, 48, 96)
-        }
+        wolfCanvas.setOnTouchListener { view, event ->
+            if (event.action == MotionEvent.ACTION_UP) {
+                view.performClick()
+                val x = event.x
+                val y = event.y
 
-        statusText = TextView(this).apply {
-            text = "DISCONNECTED"
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.2f
-            setTextColor(Color.parseColor("#FF2A4B"))
-            gravity = Gravity.CENTER
-        }
-
-        speedText = TextView(this).apply {
-            text = "↓ 0.0 KB/s   |   ↑ 0.0 KB/s"
-            textSize = 14f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#00E5FF"))
-            gravity = Gravity.CENTER
-            setPadding(0, 14, 0, 10)
-        }
-
-        serverText = TextView(this).apply {
-            text = "ACTIVE SERVER: ${getSavedServerName()}"
-            textSize = 12f
-            setTextColor(Color.parseColor("#8A93A6"))
-            gravity = Gravity.CENTER
-        }
-
-        bottomPanel.addView(statusText)
-        bottomPanel.addView(speedText)
-        bottomPanel.addView(serverText)
-
-        root.addView(
-            bottomPanel,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            )
-        )
-
-        wolfCanvas.setOnClickListener {
-            if (isConnected) {
-                disconnectVpn()
-            } else {
-                val link = getSavedLink()
-                if (link.isBlank()) {
+                if (wolfCanvas.gearRect.contains(x, y)) {
                     showConfigDialog()
-                } else {
-                    val prep = VpnService.prepare(this)
-                    if (prep != null) {
-                        vpnPermissionLauncher.launch(prep)
+                    return@setOnTouchListener true
+                }
+
+                val dx = x - wolfCanvas.orbCx
+                val dy = y - wolfCanvas.orbCy
+                val distSq = dx * dx + dy * dy
+                val hitR = wolfCanvas.orbRadius + 36f
+                if (distSq <= hitR * hitR) {
+                    if (wolfCanvas.isConnected) {
+                        disconnectVpn()
                     } else {
-                        activateVpn()
+                        val link = getSavedLink()
+                        if (link.isBlank()) {
+                            showConfigDialog()
+                        } else {
+                            val prep = VpnService.prepare(this)
+                            if (prep != null) {
+                                vpnPermissionLauncher.launch(prep)
+                            } else {
+                                activateVpn()
+                            }
+                        }
                     }
+                    return@setOnTouchListener true
                 }
             }
+            true
         }
 
         setContentView(root)
@@ -172,6 +141,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        lastFrameMs = System.currentTimeMillis()
+        uiHandler.post(animRunnable)
+        uiHandler.post(sessionRunnable)
+
         val filter = IntentFilter(WolfVpnService.ACTION_STATS)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(statsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -181,6 +154,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        uiHandler.removeCallbacks(animRunnable)
+        uiHandler.removeCallbacks(sessionRunnable)
         try {
             unregisterReceiver(statsReceiver)
         } catch (_: Exception) {}
@@ -194,10 +169,10 @@ class MainActivity : AppCompatActivity() {
             putExtra(WolfVpnService.EXTRA_LINK, link)
         }
         startService(intent)
-        isConnected = true
-        wolfCanvas.setConnected(true)
-        statusText.text = "PROTECTED"
-        statusText.setTextColor(Color.parseColor("#00E676"))
+        elapsedSeconds = 0L
+        wolfCanvas.sessionText = "00:00:00"
+        wolfCanvas.isConnected = true
+        wolfCanvas.statusMode = "WAIT"
     }
 
     private fun disconnectVpn() {
@@ -205,20 +180,16 @@ class MainActivity : AppCompatActivity() {
             action = WolfVpnService.ACTION_STOP
         }
         startService(intent)
-        isConnected = false
-        wolfCanvas.setConnected(false)
-        statusText.text = "DISCONNECTED"
-        statusText.setTextColor(Color.parseColor("#FF2A4B"))
-        speedText.text = "↓ 0.0 KB/s   |   ↑ 0.0 KB/s"
+        wolfCanvas.isConnected = false
+        wolfCanvas.statusMode = "OFF"
+        wolfCanvas.dlSpeedText = "↓ 0.0 KB/s"
+        wolfCanvas.ulSpeedText = "↑ 0.0 KB/s"
     }
 
     private fun showConfigDialog() {
         val input = EditText(this).apply {
             hint = "vless:// or vmess://"
             setText(getSavedLink())
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            setBackgroundColor(Color.parseColor("#141824"))
             setPadding(32, 32, 32, 32)
         }
 
@@ -231,7 +202,8 @@ class MainActivity : AppCompatActivity() {
                     .edit()
                     .putString("vpn_link", raw)
                     .apply()
-                serverText.text = "ACTIVE SERVER: ${getSavedServerName()}"
+                wolfCanvas.serverLabel = getSavedServerName()
+                wolfCanvas.invalidate()
             }
             .setNegativeButton("CANCEL", null)
             .show()
@@ -247,7 +219,7 @@ class MainActivity : AppCompatActivity() {
         val link = getSavedLink()
         if (link.isBlank()) return "NONE"
         val hash = link.substringAfter("#", "")
-        return if (hash.isNotBlank()) hash.take(24) else link.take(22) + "..."
+        return if (hash.isNotBlank()) hash.take(18) else link.take(16) + "..."
     }
 
     private fun formatSpeed(bytesPerSec: Long): String {
