@@ -1,0 +1,3 @@
+-keep class com.thewolf.app.** { *; }
+-dontwarn go.**
+-dontwarn libv2ray.**
