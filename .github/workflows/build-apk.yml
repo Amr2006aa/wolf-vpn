@@ -27,12 +27,15 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
 
-      - name: Download Xray Android core libraries
+      - name: Download native tunnel binaries
         run: |
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
-          curl -fsSL "https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libxray-arm64-v8a.so" -o app/src/main/jniLibs/arm64-v8a/libxray.so || true
-          curl -fsSL "https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libxray-armeabi-v7a.so" -o app/src/main/jniLibs/armeabi-v7a/libxray.so || true
-          ls -lh app/src/main/jniLibs/* || true
+          curl -fSL --retry 3 "https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libxray-arm64-v8a.so" -o app/src/main/jniLibs/arm64-v8a/libxray.so
+          curl -fSL --retry 3 "https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libxray-armeabi-v7a.so" -o app/src/main/jniLibs/armeabi-v7a/libxray.so
+          curl -fSL --retry 3 "https://github.com/heiher/hev-socks5-tunnel/releases/latest/download/hev-socks5-tunnel-linux-arm64" -o app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so
+          curl -fSL --retry 3 "https://github.com/heiher/hev-socks5-tunnel/releases/latest/download/hev-socks5-tunnel-linux-arm" -o app/src/main/jniLibs/armeabi-v7a/libhev-socks5-tunnel.so
+          chmod +x app/src/main/jniLibs/*/*.so
+          ls -lh app/src/main/jniLibs/*
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
