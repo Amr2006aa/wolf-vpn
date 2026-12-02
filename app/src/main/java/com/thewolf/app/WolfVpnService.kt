@@ -1,10 +1,10 @@
 package com.thewolf.app
 
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.util.Base64
-import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -13,6 +13,7 @@ import java.net.URLDecoder
 class WolfVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
+    private var coreProcess: Process? = null
 
     companion object {
         const val ACTION_START = "com.thewolf.app.START_VPN"
@@ -39,8 +40,8 @@ class WolfVpnService : VpnService() {
     private fun startTunnel(link: String) {
         stopTunnel()
 
-        val configJson = buildXrayConfig(link)
-        File(filesDir, "config.json").writeText(configJson, Charsets.UTF_8)
+        val configFile = File(filesDir, "config.json")
+        configFile.writeText(buildXrayConfig(link), Charsets.UTF_8)
 
         val builder = Builder()
             .setSession("THE WOLF")
@@ -50,10 +51,34 @@ class WolfVpnService : VpnService() {
             .addDnsServer("8.8.8.8")
             .setMtu(1500)
 
-        vpnInterface = builder.establish()
+        vpnInterface = builder.establish() ?: return
+
+        val nativeLibDir = applicationInfo.nativeLibraryDir
+        val xrayBin = File(nativeLibDir, "libxray.so")
+        if (xrayBin.exists()) {
+            try {
+                coreProcess = ProcessBuilder(
+                    xrayBin.absolutePath,
+                    "run",
+                    "-c",
+                    configFile.absolutePath
+                )
+                    .directory(filesDir)
+                    .redirectErrorStream(true)
+                    .start()
+            } catch (_: Exception) {
+                coreProcess = null
+            }
+        }
     }
 
     private fun stopTunnel() {
+        try {
+            coreProcess?.destroy()
+            coreProcess?.waitFor()
+        } catch (_: Exception) {}
+        coreProcess = null
+
         try {
             vpnInterface?.close()
         } catch (_: Exception) {}
